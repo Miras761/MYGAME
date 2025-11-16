@@ -3,260 +3,331 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Grok Snake X — эпичная змейка 2025</title>
+    <title>Привет, Сосед! 2D — минимал хоррор</title>
     <style>
         body {
             margin: 0;
             height: 100vh;
-            background: radial-gradient(circle at center, #0f001a, #000);
+            background: linear-gradient(to bottom, #87CEEB 0%, #98D8C8 100%);
             display: flex;
             flex-direction: column;
             align-items: center;
             justify-content: center;
-            font-family: 'Arial', sans-serif;
-            color: #fff;
+            font-family: Arial, sans-serif;
+            color: #333;
             overflow: hidden;
+            user-select: none;
         }
         canvas {
-            border: 4px solid #ff00aa;
-            border-radius: 15px;
-            box-shadow: 0 0 40px #ff00aa88;
+            border: 3px solid #FF6B6B;
+            border-radius: 10px;
+            box-shadow: 0 0 20px rgba(255,107,107,0.5);
+            background: #F0F8F0;
         }
-        #score {
+        #ui {
             position: absolute;
-            top: 20px;
-            font-size: 32px;
+            top: 10px;
+            left: 10px;
+            font-size: 20px;
             font-weight: bold;
-            text-shadow: 0 0 15px #ff00aa;
+            text-shadow: 1px 1px 2px #fff;
         }
-        #title {
+        #win {
             position: absolute;
-            top: 70px;
-            font-size: 24px;
-            opacity: 0.8;
-            text-shadow: 0 0 10px #00ffff;
-        }
-        #gameOver {
-            position: absolute;
-            font-size: 60px;
-            font-weight: bold;
-            color: #ff0055;
-            text-shadow: 0 0 30px #ff00aa;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 40px;
+            color: #4CAF50;
+            text-align: center;
             display: none;
-            animation: pulse 1.5s infinite;
+            animation: winPulse 1s infinite;
         }
-        @keyframes pulse {
-            0% { transform: scale(1); }
-            50% { transform: scale(1.1); }
-            100% { transform: scale(1); }
+        @keyframes winPulse {
+            0%, 100% { transform: translate(-50%, -50%) scale(1); }
+            50% { transform: translate(-50%, -50%) scale(1.05); }
+        }
+        #mobileControls {
+            position: absolute;
+            bottom: 20px;
+            left: 20px;
+            display: none;
+        }
+        .joystick {
+            width: 80px;
+            height: 80px;
+            border-radius: 50%;
+            background: rgba(0,0,0,0.3);
+            position: relative;
+        }
+        .knob {
+            width: 40px;
+            height: 40px;
+            border-radius: 50%;
+            background: #FF6B6B;
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            transition: 0.1s;
         }
     </style>
 </head>
 <body>
-    <div id="score">Счёт: 0</div>
-    <div id="title">Grok Snake X — управл. стрелками или WASD</div>
+    <div id="ui">
+        Ключи: <span id="keys">0</span>/3 | <span id="caught">Пойман: 0</span>
+    </div>
     <canvas id="canvas" width="800" height="600"></canvas>
-    <div id="gameOver">GAME OVER<br><small>Обнови страницу, чтобы играть снова</small></div>
+    <div id="win">ПОБЕДА! Ты раскрыл тайну! 🎉<br><small>R — рестарт</small></div>
+
+    <!-- Мобильный джойстик -->
+    <div id="mobileControls">
+        <div class="joystick" id="joystick">
+            <div class="knob" id="knob"></div>
+        </div>
+    </div>
+
+    <audio id="music" loop>
+        <source src="music.mp3" type="audio/mpeg">
+    </audio>
+    <audio id="catchSound" preload="auto">
+        <source src="data:audio/wav;base64,UklGRnoGAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQoGAACBhYqFbF1fdJivrJBhNjVgodDbq2EcBj+a2/LDciUFLIHO8tiJNwgZaLvt559NEAxQp+PwtmMcBjiR1/LMeSwFJHfH8N2QQAo" type="audio/wav">
+    </audio>
 
     <script>
         const canvas = document.getElementById('canvas');
         const ctx = canvas.getContext('2d');
-        const scoreElement = document.getElementById('score');
-        const gameOverElement = document.getElementById('gameOver');
+        const keysEl = document.getElementById('keys');
+        const caughtEl = document.getElementById('caught');
+        const winEl = document.getElementById('win');
+        const music = document.getElementById('music');
+        const catchSound = document.getElementById('catchSound');
 
-        const grid = 20;
-        let count = 0;
-        let score = 0;
+        // Адаптив для мобилы
+        const isMobile = /Android|iPhone/i.test(navigator.userAgent);
+        if (isMobile) {
+            document.getElementById('mobileControls').style.display = 'block';
+            canvas.width = window.innerWidth - 40;
+            canvas.height = window.innerHeight - 100;
+        }
 
-        let snake = [
-            {x: 160, y: 160},
-            {x: 140, y: 160},
-            {x: 120, y: 160}
+        const TILE = 40;
+        const MAP_WIDTH = canvas.width / TILE;
+        const MAP_HEIGHT = canvas.height / TILE;
+
+        // Карта: 0=пол, 1=стена, 2=коробка, 3=дверь подвала
+        let map = [
+            [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+            [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+            [1,0,2,0,0,0,0,2,0,0,0,0,2,0,0,0,0,2,0,1],
+            [1,0,0,0,2,0,0,0,0,2,2,0,0,0,0,2,0,0,0,1],
+            [1,0,0,0,0,0,2,0,0,0,0,0,0,2,0,0,0,0,0,1],
+            [1,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,0,1],
+            [1,0,0,0,0,2,0,0,2,0,0,2,0,0,2,0,0,0,0,1],
+            [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+            [1,0,2,0,0,0,2,0,0,0,0,0,0,2,0,0,0,2,0,1],
+            [1,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,2,0,0,1],
+            [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+            [1,0,2,0,0,2,0,0,0,2,2,0,0,0,2,0,0,2,0,1],
+            [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+            [1,0,0,2,0,0,0,2,0,0,0,0,2,0,0,0,2,0,0,1],
+            [1,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,1]
         ];
 
-        let dx = grid;
-        let dy = 0;
-        let foodX, foodY;
-        let speed = 100; // начальная скорость (мс)
-        let changingDirection = false;
-        let gameInterval;
+        let player = { x: 1.5, y: 1.5, speed: 0.1, crouched: false };
+        let neighbor = { x: 10, y: 5, dx: 0.05, dy: 0, speed: 0.06, patrol: true };
+        let keys = 0;
+        let caught = 0;
+        let particles = [];
+        let basementOpen = false;
 
-        // красивый рандомный цвет еды
-        function randomFoodColor() {
-            const colors = ['#ff00aa', '#00ffff', '#ffff00', '#00ff00', '#ff5500', '#aa00ff'];
-            return colors[Math.floor(Math.random() * colors.length)];
+        // Музыка
+        music.volume = 0.3;
+        music.play().catch(() => {}); // Автостарт, игнор ошибок
+
+        // Управление
+        const keysPressed = {};
+        document.addEventListener('keydown', e => { keysPressed[e.key.toLowerCase()] = true; });
+        document.addEventListener('keyup', e => { keysPressed[e.key.toLowerCase()] = false; });
+
+        // Мобильный джойстик
+        let joystickActive = false, joystickAngle = 0, joystickDist = 0;
+        const joystick = document.getElementById('joystick');
+        const knob = document.getElementById('knob');
+        joystick.addEventListener('touchstart', handleJoystick);
+        joystick.addEventListener('touchmove', handleJoystick);
+        joystick.addEventListener('touchend', () => { joystickActive = false; knob.style.transform = 'translate(-50%, -50%)'; });
+        function handleJoystick(e) {
+            e.preventDefault();
+            const rect = joystick.getBoundingClientRect();
+            const centerX = rect.left + rect.width / 2;
+            const centerY = rect.top + rect.height / 2;
+            const clientX = e.touches[0].clientX;
+            const clientY = e.touches[0].clientY;
+            joystickDist = Math.min(40, Math.hypot(clientX - centerX, clientY - centerY));
+            joystickAngle = Math.atan2(clientY - centerY, clientX - centerX);
+            knob.style.transform = `translate(-50%, -50%) translate(${Math.cos(joystickAngle) * joystickDist}px, ${Math.sin(joystickAngle) * joystickDist}px)`;
+            joystickActive = true;
         }
 
-        function createFood() {
-            foodX = Math.floor(Math.random() * (canvas.width / grid)) * grid;
-            foodY = Math.floor(Math.random() * (canvas.height / grid)) * grid;
+        function update() {
+            // Игрок
+            let moveX = 0, moveY = 0;
+            if (keysPressed['a'] || keysPressed['arrowleft']) moveX = -1;
+            if (keysPressed['d'] || keysPressed['arrowright']) moveX = 1;
+            if (keysPressed['w'] || keysPressed['arrowup']) moveY = -1;
+            if (keysPressed['s'] || keysPressed['arrowdown']) moveY = 1;
+            if (isMobile && joystickActive) {
+                moveX = Math.cos(joystickAngle) * (joystickDist / 40);
+                moveY = Math.sin(joystickAngle) * (joystickDist / 40);
+            }
+            player.crouched = keysPressed['shift'] || keysPressed['control'];
+            const speed = player.crouched ? player.speed * 0.5 : player.speed;
 
-            // еда не на змейке
-            for (let segment of snake) {
-                if (segment.x === foodX && segment.y === foodY) {
-                    createFood();
-                    return;
+            if (moveX) player.x += moveX * speed;
+            if (moveY) player.y += moveY * speed;
+
+            // Коллизия стен/коробок
+            player.x = Math.max(0.1, Math.min(MAP_WIDTH - 0.9, player.x));
+            player.y = Math.max(0.1, Math.min(MAP_HEIGHT - 0.9, player.y));
+
+            // Сбор ключей (упрощённо: жёлтые на коробках)
+            if (Math.floor(player.x) === 5 && Math.floor(player.y) === 3) { keys++; checkWin(); }
+            if (Math.floor(player.x) === 12 && Math.floor(player.y) === 4) { keys++; checkWin(); }
+            if (Math.floor(player.x) === 18 && Math.floor(player.y) === 2) { keys++; checkWin(); }
+
+            // Победа: в подвале
+            if (keys >= 3 && Math.floor(player.x) >= 1 && Math.floor(player.y) >= MAP_HEIGHT - 1) {
+                winEl.style.display = 'block';
+                return;
+            }
+
+            // Сосед патруль
+            if (neighbor.patrol) {
+                neighbor.x += neighbor.dx;
+                if (neighbor.x > MAP_WIDTH - 1 || neighbor.x < 1) neighbor.dx *= -1;
+                if (Math.random() < 0.01) neighbor.dy = (Math.random() - 0.5) * 0.1;
+                neighbor.y += neighbor.dy * 0.5;
+            } else {
+                // Гонка за игроком
+                const dx = player.x - neighbor.x;
+                const dy = player.y - neighbor.y;
+                const dist = Math.hypot(dx, dy);
+                if (dist > 0) {
+                    neighbor.x += (dx / dist) * neighbor.speed;
+                    neighbor.y += (dy / dist) * neighbor.speed;
                 }
             }
+
+            // Слышит шум?
+            const distToPlayer = Math.hypot(player.x - neighbor.x, player.y - neighbor.y);
+            if (distToPlayer < 3 && !player.crouched) neighbor.patrol = false;
+            if (distToPlayer > 5) neighbor.patrol = true;
+
+            // Поимка
+            if (distToPlayer < 0.8) {
+                caught++;
+                caughtEl.textContent = `Пойман: ${caught}`;
+                catchSound.play();
+                createParticles(player.x * TILE, player.y * TILE, '#FF6B6B');
+                player.x = 1.5; player.y = 1.5; // Респавн
+            }
+
+            keysEl.textContent = keys;
+
+            // Частицы
+            particles.forEach((p, i) => {
+                p.x += p.vx;
+                p.y += p.vy;
+                p.life--;
+                if (p.life <= 0) particles.splice(i, 1);
+            });
+
+            // Рестарт
+            if (keysPressed['r']) location.reload();
+
+            draw();
+            requestAnimationFrame(update);
         }
 
-        // частицы при поедании
-        const particles = [];
-        function createParticles(x, y) {
-            for (let i = 0; i < 15; i++) {
+        function createParticles(x, y, color) {
+            for (let i = 0; i < 20; i++) {
                 particles.push({
-                    x: x + grid/2,
-                    y: y + grid/2,
-                    vx: Math.random() * 8 - 4,
-                    vy: Math.random() * 8 - 4,
-                    radius: Math.random() * 4 + 2,
-                    color: randomFoodColor(),
-                    alpha: 1
+                    x, y,
+                    vx: (Math.random() - 0.5) * 10,
+                    vy: (Math.random() - 0.5) * 10,
+                    life: 30,
+                    color
                 });
             }
         }
 
-        // звук поедания (Web Audio API)
-        function playEatSound() {
-            const osc = new AudioContext();
-            const oscillator = osc.createOscillator();
-            const gainNode = osc.createGain();
-            oscillator.connect(oscillator, gainNode).connect(osc.destination);
-            oscillator.type = 'sine';
-            oscillator.frequency.setValueAtTime(800, osc.currentTime);
-            oscillator.frequency.exponentialRampToValueAtTime(1200, osc.currentTime + 0.1);
-            gainNode.gain.setValueAtTime(0.3, osc.currentTime);
-            gainNode.gain.exponentialRampToValueAtTime(0.01, osc.currentTime + 0.2);
-            oscillator.start(osc.currentTime);
-            oscillator.stop(osc.currentTime + 0.2);
-        }
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-        document.addEventListener('keydown', e => {
-            if (changingDirection) return;
-            changingDirection = true;
-
-            const key = e.keyCode;
-
-            if ((key === 37 || key === 65) && dx === 0) { // влево или A
-                dx = -grid;
-                dy = 0;
-            }
-            if ((key === 38 || key === 87) && dy === 0) { // вверх или W
-                dx = 0;
-                dy = -grid;
-            }
-            if ((key === 39 || key === 68) && dx === 0) { // вправо или D
-                dx = grid;
-                dy = 0;
-            }
-            if ((key === 40 || key === 83) && dy === 0) { // вниз или S
-                dx = 0;
-                dy = grid;
-            }
-        });
-
-        function main() {
-            if (gameOver()) return;
-
-            setTimeout(() => {
-                changingDirection = false;
-                clearCanvas();
-                moveSnake();
-                drawFood();
-                drawSnake();
-                drawParticles();
-                main();
-            }, speed);
-        }
-
-        function clearCanvas() {
-            ctx.fillStyle = 'rgba(0, 0, 0, 0.15)';
-            ctx.fillRect(0, 0, canvas.width, canvas.height);
-        }
-
-        function drawSnake() {
-            snake.forEach((segment, index) => {
-                // градиентная змейка (от синего к розовому)
-                const ratio = index / snake.length;
-                ctx.fillStyle = `hsl(${240 + ratio * 120}, 100%, 60%)`;
-                ctx.shadowBlur = 20;
-                ctx.shadowColor = ctx.fillStyle;
-                ctx.fillRect(segment.x + 2, segment.y + 2, grid - 4, grid - 4);
-
-                // глаза на голове
-                if (index === 0) {
-                    ctx.fillStyle = 'white';
-                    ctx.fillRect(segment.x + (dx > 0 ? 12 : dx < 0 ? 4 : 8), segment.y + 4, 4, 4);
-                    ctx.fillRect(segment.x + (dx > 0 ? 12 : dx < 0 ? 4 : 8), segment.y + 12, 4, 4);
+            // Карта
+            for (let y = 0; y < MAP_HEIGHT; y++) {
+                for (let x = 0; x < MAP_WIDTH; x++) {
+                    const tx = x * TILE;
+                    const ty = y * TILE;
+                    if (map[y][x] === 1) { // Стена
+                        ctx.fillStyle = '#8B4513';
+                        ctx.fillRect(tx, ty, TILE, TILE);
+                    } else if (map[y][x] === 2) { // Коробка
+                        ctx.fillStyle = '#A9A9A9';
+                        ctx.fillRect(tx + 5, ty + 5, TILE - 10, TILE - 10);
+                    } else if (map[y][x] === 3 && keys >= 3) { // Подвал открыт
+                        ctx.fillStyle = '#4CAF50';
+                        ctx.fillRect(tx, ty, TILE, TILE);
+                    }
                 }
-            });
-        }
-
-        function moveSnake() {
-            const head = {x: snake[0].x + dx, y: snake[0].y + dy};
-
-            // прохождение через стены (круто!)
-            if (head.x >= canvas.width) head.x = 0;
-            if (head.x < 0) head.x = canvas.width - grid;
-            if (head.y >= canvas.height) head.y = 0;
-            if (head.y < 0) head.y = canvas.height - grid;
-
-            snake.unshift(head);
-
-            if (head.x === foodX && head.y === foodY) {
-                score += 10;
-                scoreElement.textContent = `Счёт: ${score} 🔥`;
-                playEatSound();
-                createParticles(foodX, foodY);
-                createFood();
-                // ускорение каждые 50 очков
-                if (score % 50 === 0 && speed > 30) {
-                    speed -= 10;
-                }
-            } else {
-                snake.pop();
             }
-        }
 
-        function drawFood() {
-            ctx.fillStyle = randomFoodColor();
-            ctx.shadowBlur = 30;
-            ctx.shadowColor = ctx.fillStyle;
-            ctx.beginPath();
-            ctx.arc(foodX + grid/2, foodY + grid/2, grid/2 - 2, 0, Math.PI * 2);
-            ctx.fill();
-        }
+            // Ключи на коробках
+            ctx.fillStyle = '#FFD700';
+            ctx.shadowBlur = 10; ctx.shadowColor = '#FFD700';
+            ctx.fillRect(5*TILE + 10, 3*TILE + 10, 20, 20);
+            ctx.fillRect(12*TILE + 10, 4*TILE + 10, 20, 20);
+            ctx.fillRect(18*TILE + 10, 2*TILE + 10, 20, 20);
+            ctx.shadowBlur = 0;
 
-        function drawParticles() {
-            particles.forEach((p, i) => {
-                p.x += p.vx;
-                p.y += p.vy;
-                p.alpha -= 0.02;
-                p.radius -= 0.05;
+            // Игрок (синий квадрат)
+            ctx.fillStyle = player.crouched ? '#4169E1' : '#1E90FF';
+            ctx.shadowBlur = 15; ctx.shadowColor = ctx.fillStyle;
+            const playerSize = player.crouched ? 20 : 30;
+            ctx.fillRect(player.x * TILE - playerSize/2 + TILE/2, player.y * TILE - playerSize/2 + TILE/2, playerSize, playerSize);
+            // Глаза
+            ctx.fillStyle = 'white';
+            ctx.fillRect(player.x * TILE - 8 + TILE/2, player.y * TILE - 8 + TILE/2, 6, 6);
+            ctx.fillRect(player.x * TILE + 2 + TILE/2, player.y * TILE - 8 + TILE/2, 6, 6);
+            ctx.shadowBlur = 0;
 
+            // Сосед (красный)
+            ctx.fillStyle = '#FF4500';
+            ctx.shadowBlur = 20; ctx.shadowColor = '#FF0000';
+            ctx.fillRect(neighbor.x * TILE - 15 + TILE/2, neighbor.y * TILE - 15 + TILE/2, 30, 30);
+            // Глаза
+            ctx.fillStyle = 'white';
+            ctx.fillRect(neighbor.x * TILE - 8 + TILE/2, neighbor.y * TILE - 8 + TILE/2, 8, 8);
+            ctx.fillRect(neighbor.x * TILE + 0 + TILE/2, neighbor.y * TILE - 8 + TILE/2, 8, 8);
+            ctx.shadowBlur = 0;
+
+            // Частицы
+            particles.forEach(p => {
+                ctx.save();
+                ctx.globalAlpha = p.life / 30;
                 ctx.fillStyle = p.color;
-                ctx.globalAlpha = p.alpha;
-                ctx.beginPath();
-                ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
-                ctx.fill();
-
-                if (p.alpha <= 0) particles.splice(i, 1);
+                ctx.shadowBlur = 10; ctx.shadowColor = p.color;
+                ctx.fillRect(p.x, p.y, 5, 5);
+                ctx.restore();
             });
-            ctx.globalAlpha = 1;
         }
 
-        function gameOver() {
-            for (let i = 4; i < snake.length; i++) {
-                if (snake[i].x === snake[0].x && snake[i].y === snake[0].y) {
-                    gameOverElement.style.display = 'block';
-                    return true;
-                }
-            }
-            return false;
+        function checkWin() {
+            basementOpen = keys >= 3;
         }
 
-        createFood();
-        main();
+        update();
     </script>
 </body>
 </html>
